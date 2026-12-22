@@ -59,5 +59,12 @@ fn handle_command(items: Vec<Value>) -> Value {
         return Value::SimpleString("ERR wrong number of arguments".to_string());
     }
 
+    if cmd.eq_ignore_ascii_case("PING") {
+        if let Some(Value::BulkString(arg)) = items.get(1) {
+            return  Value::BulkString(arg.clone());
+        }
+        return Value::SimpleString("PONG".to_string());
+    }
+
     Value::SimpleString("Err unknown command".to_string())
 }
