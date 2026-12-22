@@ -6,6 +6,9 @@ use resp::{RespHandler, Value};
 
 use tokio::net::{TcpListener, TcpStream};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
+use tokio::sync::Mutex;
+use std::collections::HashMap;
+use std::sync::Arc;
 
 #[tokio::main]
 async fn main() {
@@ -15,14 +18,16 @@ async fn main() {
 
     let listener = TcpListener::bind(format!("127.0.0.1:{}", port)).await.unwrap();
 
+    let store: Arc<Mutex<HashMap<String, String>>> = Arc::new(Mutex::new(HashMap::new()));
     loop {
         let stream = listener.accept().await;
 
         match stream {
-            Ok((mut stream, _)) => {
+            Ok((stream, _)) => {
                 println!("Accepted new connection");
+                let store = store.clone();
                 tokio::spawn(async move {
-                    handle_connection(stream).await;
+                    handle_connection(stream, store).await;
                 });
             }
             Err(e) => {
@@ -32,14 +37,14 @@ async fn main() {
     }
 }
 
-async fn handle_connection(mut stream: TcpStream) {
+async fn handle_connection(stream: TcpStream, store: Arc<Mutex<HashMap<String, String>>>) {
     let mut handler = RespHandler::new(stream);
 
     loop {
         let value = handler.read_value().await.unwrap();
 
         let response = match value {
-            Value::Array(items) => handle_command(items),
+            Value::Array(items) => handle_command(items, store.clone()).await,
             _ => Value::SimpleString("ERR expected array".to_string()),
         };
 
@@ -47,7 +52,7 @@ async fn handle_connection(mut stream: TcpStream) {
     }
 }
 
-fn handle_command(items: Vec<Value>) -> Value {
+async fn handle_command(items: Vec<Value>, store: Arc<Mutex<HashMap<String, String>>>) -> Value {
     let Some(Value::BulkString(cmd)) = items.first() else {
         return Value::SimpleString("ERR".to_string());
     };
@@ -64,6 +69,26 @@ fn handle_command(items: Vec<Value>) -> Value {
             return  Value::BulkString(arg.clone());
         }
         return Value::SimpleString("PONG".to_string());
+    }
+
+    if cmd.eq_ignore_ascii_case("SET") {
+        if let Some(Value::BulkString(key)) = items.get(1) && let Some(Value::BulkString(value)) = items.get(2) {
+            let mut map = store.lock().await;
+            map.insert(key.clone(), value.clone());
+            return  Value::SimpleString("OK".to_string());
+        }
+        return Value::SimpleString("ERR wrong number of arguments".to_string());
+    }
+
+    if cmd.eq_ignore_ascii_case("GET") {
+        if let Some(Value::BulkString(key)) = items.get(1) {
+            let map = store.lock().await;
+            return match map.get(key) {
+                Some(v) => Value::BulkString(v.clone()),
+                None => Value::NullBulkString
+            };
+        }
+        return Value::SimpleString("ERR wrong number of arguments".to_string());
     }
 
     Value::SimpleString("Err unknown command".to_string())
