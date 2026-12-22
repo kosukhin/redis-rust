@@ -1,6 +1,6 @@
 use anyhow::Ok;
 use tokio::net::TcpStream;
-use tokio::io::AsyncReadExt;
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use bytes::BytesMut;
 
 pub enum Value {
@@ -39,12 +39,14 @@ impl RespHandler {
             anyhow::bail!("connection closed");
         }
 
-        let value = self.parse_bulk_string()?;
+        let value = self.parse_value()?;
         Ok(value)
     }
 
     pub async fn write_value(&mut self, value: Value) -> Result<(), anyhow::Error> {
-        todo!("write");
+        let response = value.serialize();
+        self.stream.write_all(response.as_bytes()).await?;
+        Ok(())
     }
 
     fn parse_value(&mut self) -> anyhow::Result<Value> {
