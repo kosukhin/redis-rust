@@ -1,4 +1,9 @@
 #![allow(unused_imports)]
+
+mod resp;
+
+use resp::{RespHandler, Value};
+
 use tokio::net::{TcpListener, TcpStream};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
@@ -17,7 +22,7 @@ async fn main() {
             Ok((mut stream, _)) => {
                 println!("Accepted new connection");
                 tokio::spawn(async move {
-                    handle_connection(stream);
+                    handle_connection(stream).await;
                 });
             }
             Err(e) => {
@@ -29,14 +34,14 @@ async fn main() {
 
 async fn handle_connection(mut stream: TcpStream) {
     let mut handler = RespHandler::new(stream);
-    
+
     loop {
-        let value = handler.read_value().unwrap();
-        
+        let value = handler.read_value().await.unwrap();
+
         let response = match value {
-            
+            _ => todo!()
         };
-        
+
         handler.write_value(response).await.unwrap();
     }
 }

@@ -1,5 +1,5 @@
 use tokio::net::TcpStream;
-use bytes::ByteMut;
+use bytes::BytesMut;
 
 pub enum Value {
     SimpleString(String),
@@ -11,28 +11,30 @@ impl Value {
     pub fn serialize(self) -> String {
         match self {
             Value::SimpleString(s) => format!("+{}\r\n", s),
+            Value::Array(_) => todo!("array"),
+            Value::BulkString(_) => todo!("bulk")
         }
     }
 }
 
 pub struct RespHandler {
     stream: TcpStream,
-    buffer: ByteMut,
+    buffer: BytesMut,
 }
 
 impl RespHandler {
     pub fn new(stream: TcpStream) -> Self {
         RespHandler {
             stream,
-            buffer: ByteMut::with_capacity(512),
+            buffer: BytesMut::with_capacity(512),
         }
     }
-    
-    pub async fn read_value(&mut self) -> Result<Value> {
-        
+
+    pub async fn read_value(&mut self) -> Result<Value, anyhow::Error> {
+        todo!("read");
     }
-    
-    pub async fn write_value(&mut self, value: Value) -> Result<()> {
-        
+
+    pub async fn write_value(&mut self, value: Value) -> Result<(), anyhow::Error> {
+        todo!("write");
     }
 }
