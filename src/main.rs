@@ -16,6 +16,12 @@ struct Entry {
     expires_at: Option<Instant>
 }
 
+impl Entry {
+    fn is_expired(&self) -> bool {
+        self.expires_at.is_some_and(|t| Instant::now() >= t)
+    }
+}
+
 type Store = Arc<Mutex<HashMap<String, Entry>>>;
 
 #[tokio::main]
@@ -109,7 +115,18 @@ async fn handle_command(items: Vec<Value>, store: Store) -> Value {
 
     if cmd.eq_ignore_ascii_case("GET") {
         if let Some(Value::BulkString(key)) = items.get(1) {
-            let map = store.lock().await;
+            let mut map = store.lock().await;
+
+            let expired = match map.get(key) {
+                Some(entry) => entry.is_expired(),
+                None => false,
+            };
+
+            if expired {
+                map.remove(key);
+                return Value::NullBulkString;
+            }
+
             return match map.get(key) {
                 Some(v) => Value::BulkString(v.value.clone()),
                 None => Value::NullBulkString
