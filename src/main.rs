@@ -9,6 +9,14 @@ use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::sync::Mutex;
 use std::collections::HashMap;
 use std::sync::Arc;
+use std::time::{Instant, Duration};
+
+struct Entry {
+    value: String,
+    expires_at: Option<Instant>
+}
+
+type Store = Arc<Mutex<HashMap<String, Entry>>>;
 
 #[tokio::main]
 async fn main() {
@@ -18,7 +26,7 @@ async fn main() {
 
     let listener = TcpListener::bind(format!("127.0.0.1:{}", port)).await.unwrap();
 
-    let store: Arc<Mutex<HashMap<String, String>>> = Arc::new(Mutex::new(HashMap::new()));
+    let store: Store = Arc::new(Mutex::new(HashMap::new()));
     loop {
         let stream = listener.accept().await;
 
@@ -37,7 +45,7 @@ async fn main() {
     }
 }
 
-async fn handle_connection(stream: TcpStream, store: Arc<Mutex<HashMap<String, String>>>) {
+async fn handle_connection(stream: TcpStream, store: Store) {
     let mut handler = RespHandler::new(stream);
 
     loop {
@@ -52,7 +60,7 @@ async fn handle_connection(stream: TcpStream, store: Arc<Mutex<HashMap<String, S
     }
 }
 
-async fn handle_command(items: Vec<Value>, store: Arc<Mutex<HashMap<String, String>>>) -> Value {
+async fn handle_command(items: Vec<Value>, store: Store) -> Value {
     let Some(Value::BulkString(cmd)) = items.first() else {
         return Value::SimpleString("ERR".to_string());
     };
@@ -74,7 +82,7 @@ async fn handle_command(items: Vec<Value>, store: Arc<Mutex<HashMap<String, Stri
     if cmd.eq_ignore_ascii_case("SET") {
         if let Some(Value::BulkString(key)) = items.get(1) && let Some(Value::BulkString(value)) = items.get(2) {
             let mut map = store.lock().await;
-            map.insert(key.clone(), value.clone());
+            map.insert(key.clone(), Entry { value: value.clone(), expires_at: None });
             return  Value::SimpleString("OK".to_string());
         }
         return Value::SimpleString("ERR wrong number of arguments".to_string());
@@ -84,7 +92,7 @@ async fn handle_command(items: Vec<Value>, store: Arc<Mutex<HashMap<String, Stri
         if let Some(Value::BulkString(key)) = items.get(1) {
             let map = store.lock().await;
             return match map.get(key) {
-                Some(v) => Value::BulkString(v.clone()),
+                Some(v) => Value::BulkString(v.value.clone()),
                 None => Value::NullBulkString
             };
         }
