@@ -82,7 +82,26 @@ async fn handle_command(items: Vec<Value>, store: Store) -> Value {
     if cmd.eq_ignore_ascii_case("SET") {
         if let Some(Value::BulkString(key)) = items.get(1) && let Some(Value::BulkString(value)) = items.get(2) {
             let mut map = store.lock().await;
-            map.insert(key.clone(), Entry { value: value.clone(), expires_at: None });
+
+            let mut expires_at = None;
+
+            if let Some(Value::BulkString(option)) = items.get(3) {
+                if option.eq_ignore_ascii_case("PX") {
+                    let Some(Value::BulkString(millis)) = items.get(4) else {
+                        return Value::SimpleString("ERR syntax error".to_string());
+                    };
+                    let Ok(millis) = millis.parse::<u64>() else {
+                        return  Value::SimpleString(
+                            "Err value is not an integer or out of range".to_string(),
+                        );
+                    };
+                    expires_at = Some(Instant::now() + Duration::from_millis(millis));
+                } else {
+                    return Value::SimpleString("ERR syntax error".to_string());
+                }
+            }
+
+            map.insert(key.clone(), Entry { value: value.clone(), expires_at: expires_at });
             return  Value::SimpleString("OK".to_string());
         }
         return Value::SimpleString("ERR wrong number of arguments".to_string());
