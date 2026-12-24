@@ -11,8 +11,13 @@ use std::collections::HashMap;
 use std::sync::Arc;
 use std::time::{Instant, Duration};
 
+enum EntryValue {
+    String(String),
+    List(Vec<String>),
+}
+
 struct Entry {
-    value: String,
+    value: EntryValue,
     expires_at: Option<Instant>
 }
 
@@ -107,7 +112,7 @@ async fn handle_command(items: Vec<Value>, store: Store) -> Value {
                 }
             }
 
-            map.insert(key.clone(), Entry { value: value.clone(), expires_at: expires_at });
+            map.insert(key.clone(), Entry { value: EntryValue::String(value.clone()), expires_at: expires_at });
             return  Value::SimpleString("OK".to_string());
         }
         return Value::SimpleString("ERR wrong number of arguments".to_string());
@@ -128,8 +133,32 @@ async fn handle_command(items: Vec<Value>, store: Store) -> Value {
             }
 
             return match map.get(key) {
-                Some(v) => Value::BulkString(v.value.clone()),
+                Some(v) => match &v.value {
+                    EntryValue::String(s) => Value::BulkString(s.clone()),
+                    EntryValue::List(_) => Value::NullBulkString,
+                },
                 None => Value::NullBulkString
+            };
+        }
+        return Value::SimpleString("ERR wrong number of arguments".to_string());
+    }
+
+    if cmd.eq_ignore_ascii_case("RPUSH") {
+        if let Some(Value::BulkString(key)) = items.get(1) && let Some(Value::BulkString(value)) = items.get(2) {
+            let mut map = store.lock().await;
+
+            return match map.get_mut(key) {
+                Some(entry) => match &mut entry.value {
+                    EntryValue::List(list) => {
+                        list.push(value.clone());
+                        Value::Integer(list.len() as i64)
+                    },
+                    EntryValue::String(_) => Value::SimpleString("WRONG TYPE".to_string()),
+                },
+                None => {
+                    map.insert(key.clone(), Entry { value: EntryValue::List(vec![value.clone()]), expires_at: None });
+                    Value::Integer(1)
+                }
             };
         }
         return Value::SimpleString("ERR wrong number of arguments".to_string());

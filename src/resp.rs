@@ -8,6 +8,7 @@ pub enum Value {
     BulkString(String),
     Array(Vec<Value>),
     NullBulkString,
+    Integer(i64),
 }
 
 impl Value {
@@ -16,7 +17,8 @@ impl Value {
             Value::SimpleString(s) => format!("+{}\r\n", s),
             Value::Array(_) => todo!(),
             Value::BulkString(s) => format!("${}\r\n{}\r\n", s.len(), s),
-            Value::NullBulkString => "$-1\r\n".to_string()
+            Value::NullBulkString => "$-1\r\n".to_string(),
+            Value::Integer(v) => format!(":{}\r\n", v),
         }
     }
 }
