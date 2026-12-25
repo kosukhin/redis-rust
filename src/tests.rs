@@ -45,3 +45,38 @@ async fn rpush_negative_bounds() {
     response = handle_command(cmd, store.clone()).await;
     assert_eq!(response.serialize(), "*2\r\n$1\r\nd\r\n$1\r\ne\r\n");
 }
+
+
+#[tokio::test]
+async fn lpush_command() {
+    let store: Store = Arc::new(Mutex::new(HashMap::new()));
+
+    let mut cmd = vec![
+        bulk("LPUSH"),
+        bulk("list_key"),
+        bulk("c"),
+    ];
+
+    let mut response = handle_command(cmd, store.clone()).await;
+    assert_eq!(response.serialize(), ":1\r\n");
+
+    cmd = vec![
+        bulk("LPUSH"),
+        bulk("list_key"),
+        bulk("b"),
+        bulk("a"),
+    ];
+
+    response = handle_command(cmd, store.clone()).await;
+    assert_eq!(response.serialize(), ":3\r\n");
+
+    cmd = vec![
+        bulk("LRANGE"),
+        bulk("list_key"),
+        bulk("0"),
+        bulk("-1"),
+    ];
+
+    response = handle_command(cmd, store.clone()).await;
+    assert_eq!(response.serialize(), "*3\r\n$1\r\na\r\n$1\r\nb\r\n$1\r\nc\r\n");
+}

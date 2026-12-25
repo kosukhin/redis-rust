@@ -181,6 +181,45 @@ async fn handle_command(items: Vec<Value>, store: Store) -> Value {
         return Value::SimpleString("ERR wrong number of arguments".to_string());
     }
 
+    if cmd.eq_ignore_ascii_case("LPUSH") {
+        let mut elements: Vec<String> = Vec::new();
+
+        for item in items.iter().skip(2) {
+            match item {
+                Value::BulkString(s) => elements.push(s.clone()),
+                _ => return Value::SimpleString("ERR wrong number of arguments".to_string()),
+            }
+        }
+
+        if elements.is_empty() {
+            return Value::SimpleString("ERR wrong number of arguments".to_string());
+        }
+
+        if let Some(Value::BulkString(key)) = items.get(1) {
+            let mut map = store.lock().await;
+
+            return match map.get_mut(key) {
+                Some(entry) => match &mut entry.value {
+                    EntryValue::List(list) => {
+                        for el in &elements {
+                            list.insert(0, el.clone());
+                        }
+                        Value::Integer(list.len() as i64)
+                    },
+                    EntryValue::String(_) => Value::SimpleString("WRONG TYPE".to_string()),
+                },
+                None => {
+                    let len = elements.len() as i64;
+                    elements.reverse();
+                    let list = EntryValue::List(elements);
+                    map.insert(key.clone(), Entry { value: list, expires_at: None });
+                    Value::Integer(len)
+                }
+            };
+        }
+        return Value::SimpleString("ERR wrong number of arguments".to_string());
+    }
+
     if cmd.eq_ignore_ascii_case("LRANGE") {
         if let Some(Value::BulkString(key)) = items.get(1)
         && let Some(Value::BulkString(start)) = items.get(2)
