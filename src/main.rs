@@ -144,20 +144,37 @@ async fn handle_command(items: Vec<Value>, store: Store) -> Value {
     }
 
     if cmd.eq_ignore_ascii_case("RPUSH") {
-        if let Some(Value::BulkString(key)) = items.get(1) && let Some(Value::BulkString(value)) = items.get(2) {
+        let mut elements: Vec<String> = Vec::new();
+
+        for item in items.iter().skip(2) {
+            match item {
+                Value::BulkString(s) => elements.push(s.clone()),
+                _ => return Value::SimpleString("ERR wrong number of arguments".to_string()),
+            }
+        }
+
+        if elements.is_empty() {
+            return Value::SimpleString("ERR wrong number of arguments".to_string());
+        }
+
+        if let Some(Value::BulkString(key)) = items.get(1) {
             let mut map = store.lock().await;
 
             return match map.get_mut(key) {
                 Some(entry) => match &mut entry.value {
                     EntryValue::List(list) => {
-                        list.push(value.clone());
+                        for el in &elements {
+                            list.push(el.clone());
+                        }
                         Value::Integer(list.len() as i64)
                     },
                     EntryValue::String(_) => Value::SimpleString("WRONG TYPE".to_string()),
                 },
                 None => {
-                    map.insert(key.clone(), Entry { value: EntryValue::List(vec![value.clone()]), expires_at: None });
-                    Value::Integer(1)
+                    let len = elements.len() as i64;
+                    let list = EntryValue::List(elements);
+                    map.insert(key.clone(), Entry { value: list, expires_at: None });
+                    Value::Integer(len)
                 }
             };
         }
