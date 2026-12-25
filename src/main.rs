@@ -291,20 +291,51 @@ async fn handle_command(arguments: Vec<Value>, store: Store) -> Value {
         if let Some(Value::BulkString(key)) = arguments.get(1) {
             let mut map = store.lock().await;
 
+            let count: Option<usize> = match arguments.get(2) {
+                Some(Value::BulkString(s)) => {
+                    let Ok(n) = s.parse::<isize>() else {
+                        return Value::SimpleString("ERR value is out of range, must be positive".to_string());
+                    };
+                    if n < 0 {
+                        return Value::SimpleString("ERR value is out of range, must be positive".to_string());
+                    }
+                    Some(n as usize)
+                },
+                Some(_) => return Value::SimpleString("ERR value is not an integer or out of range".to_string()),
+                None => None,
+            };
+
             return match map.get_mut(key) {
                 Some(entry) => {
                     match &mut entry.value {
                         EntryValue::List(list) => {
-                            if list.len() == 0 {
-                                return Value::NullBulkString;
-                            }
-                            let first_el = list.remove(0);
-                            return Value::BulkString(first_el);
+                            return match count {
+                                Some(n) => {
+                                    let take = n.min(list.len());
+                                    let removed: Vec<Value> = list
+                                        .drain(0..take)
+                                        .map(Value::BulkString)
+                                        .collect();
+                                    Value::Array(removed)
+                                },
+                                None => {
+                                    if list.len() == 0 {
+                                        return Value::NullBulkString;
+                                    }
+                                    let first_el = list.remove(0);
+                                    return Value::BulkString(first_el);
+                                }
+                            };
                         },
                         _ => Value::SimpleString("WRONGTYPE".to_string()),
                     }
                 },
-                None => Value::NullBulkString
+                None => {
+                    if count.is_some() {
+                        return Value::NullArray;
+                    }
+                    return Value::NullBulkString;
+                }
             };
         }
         return Value::SimpleString("ERR wrong number of arguments".to_string());

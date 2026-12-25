@@ -149,3 +149,23 @@ async fn lpop_remove_one_element() {
     assert_eq!(response.serialize(), "$-1\r\n");
 
 }
+
+#[tokio::test]
+async fn lpop_missing_keys() {
+    let store: Store = Arc::new(Mutex::new(HashMap::new()));
+    let cmd = vec![
+        bulk("LPOP"),
+        bulk("missing_key"),
+        bulk("2"),
+    ];
+    let response = handle_command(cmd, store.clone()).await;
+    assert_eq!(response.serialize(), "*-1\r\n");
+
+    let store: Store = Arc::new(Mutex::new(HashMap::new()));
+    let cmd = vec![
+        bulk("LPOP"),
+        bulk("missing_key"),
+    ];
+    let response = handle_command(cmd, store.clone()).await;
+    assert_eq!(response.serialize(), "$-1\r\n");
+}
