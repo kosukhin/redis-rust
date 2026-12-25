@@ -232,3 +232,6 @@ async fn handle_command(items: Vec<Value>, store: Store) -> Value {
 
     Value::SimpleString("Err unknown command".to_string())
 }
+
+#[cfg(test)]
+mod tests;

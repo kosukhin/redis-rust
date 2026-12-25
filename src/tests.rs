@@ -1,0 +1,47 @@
+use super::*;
+
+fn bulk(s: &str) -> Value {
+    Value::BulkString(s.to_string())
+}
+
+#[tokio::test]
+async fn rpush_single_element() {
+    let store: Store = Arc::new(Mutex::new(HashMap::new()));
+
+    let cmd = vec![
+        bulk("RPUSH"),
+        bulk("list_key"),
+        bulk("element"),
+    ];
+
+    let response = handle_command(cmd, store).await;
+    assert_eq!(response.serialize(), ":1\r\n");
+}
+
+#[tokio::test]
+async fn rpush_negative_bounds() {
+    let store: Store = Arc::new(Mutex::new(HashMap::new()));
+
+    let mut cmd = vec![
+        bulk("RPUSH"),
+        bulk("list_key"),
+        bulk("a"),
+        bulk("b"),
+        bulk("c"),
+        bulk("d"),
+        bulk("e"),
+    ];
+
+    let mut response = handle_command(cmd, store.clone()).await;
+    assert_eq!(response.serialize(), ":5\r\n");
+
+    cmd = vec![
+        bulk("LRANGE"),
+        bulk("list_key"),
+        bulk("-2"),
+        bulk("-1"),
+    ];
+
+    response = handle_command(cmd, store.clone()).await;
+    assert_eq!(response.serialize(), "*2\r\n$1\r\nd\r\n$1\r\ne\r\n");
+}
