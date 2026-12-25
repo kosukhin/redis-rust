@@ -185,10 +185,10 @@ async fn handle_command(items: Vec<Value>, store: Store) -> Value {
         if let Some(Value::BulkString(key)) = items.get(1)
         && let Some(Value::BulkString(start)) = items.get(2)
         && let Some(Value::BulkString(end)) = items.get(3) {
-            let Ok(start) = start.parse::<usize>() else {
+            let Ok(start) = start.parse::<isize>() else {
                 return Value::SimpleString("Err value is not an integer or out of range".to_string())
             };
-            let Ok(end) = end.parse::<usize>() else {
+            let Ok(end) = end.parse::<isize>() else {
                 return Value::SimpleString("Err value is not an integer or out of range".to_string())
             };
             let map = store.lock().await;
@@ -198,12 +198,24 @@ async fn handle_command(items: Vec<Value>, store: Store) -> Value {
                 Some(list) => {
                     match &list.value {
                         EntryValue::List(list) => {
-                            if start >= list.len() || start > end {
+                            let len = list.len() as isize;
+                            let mut start = start;
+                            let mut end = end;
+                            if start < 0 {
+                                start += len;
+                            }
+                            if start < 0 {
+                                start = 0;
+                            }
+                            if end < 0 {
+                                end += len;
+                            }
+                            if start >= list.len() as isize || start > end {
                                 return Value::Array(Vec::new());
                             } else {
-                                let end = end.min(list.len() - 1);
+                                let end = end.min(list.len() as isize - 1);
                                 let mut result: Vec<Value> = Vec::new();
-                                for el in &list[start..=end] {
+                                for el in &list[(start as usize)..=(end as usize)] {
                                     result.push(Value::BulkString(el.clone()));
                                 }
                                 return Value::Array(result);
