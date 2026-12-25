@@ -8,6 +8,7 @@ use tokio::net::{TcpListener, TcpStream};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::sync::Mutex;
 use std::collections::HashMap;
+use std::collections::btree_map::Keys;
 use std::sync::Arc;
 use std::time::{Instant, Duration};
 
@@ -281,6 +282,29 @@ async fn handle_command(arguments: Vec<Value>, store: Store) -> Value {
                     }
                 },
                 None => Value::Integer(0)
+            };
+        }
+        return Value::SimpleString("ERR wrong number of arguments".to_string());
+    }
+
+    if cmd.eq_ignore_ascii_case("LPOP") {
+        if let Some(Value::BulkString(key)) = arguments.get(1) {
+            let mut map = store.lock().await;
+
+            return match map.get_mut(key) {
+                Some(entry) => {
+                    match &mut entry.value {
+                        EntryValue::List(list) => {
+                            if list.len() == 0 {
+                                return Value::NullBulkString;
+                            }
+                            let first_el = list.remove(0);
+                            return Value::BulkString(first_el);
+                        },
+                        _ => Value::SimpleString("WRONGTYPE".to_string()),
+                    }
+                },
+                None => Value::NullBulkString
             };
         }
         return Value::SimpleString("ERR wrong number of arguments".to_string());

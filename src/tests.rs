@@ -111,3 +111,41 @@ async fn llen_basic_behavior() {
     response = handle_command(cmd, store.clone()).await;
     assert_eq!(response.serialize(), ":3\r\n");
 }
+
+#[tokio::test]
+async fn lpop_remove_one_element() {
+    let store: Store = Arc::new(Mutex::new(HashMap::new()));
+    let mut cmd = vec![
+        bulk("RPUSH"),
+        bulk("list_key"),
+        bulk("one"),
+        bulk("two"),
+        bulk("three"),
+    ];
+    let mut response = handle_command(cmd, store.clone()).await;
+    assert_eq!(response.serialize(), ":3\r\n");
+
+    cmd = vec![
+        bulk("LPOP"),
+        bulk("list_key"),
+    ];
+    response = handle_command(cmd, store.clone()).await;
+    assert_eq!(response.serialize(), "$3\r\none\r\n");
+
+    cmd = vec![
+        bulk("LRANGE"),
+        bulk("list_key"),
+        bulk("0"),
+        bulk("-1"),
+    ];
+    response = handle_command(cmd, store.clone()).await;
+    assert_eq!(response.serialize(), "*2\r\n$3\r\ntwo\r\n$5\r\nthree\r\n");
+
+    cmd = vec![
+        bulk("LPOP"),
+        bulk("missing_list_key"),
+    ];
+    response = handle_command(cmd, store.clone()).await;
+    assert_eq!(response.serialize(), "$-1\r\n");
+
+}
