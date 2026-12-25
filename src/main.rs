@@ -71,34 +71,34 @@ async fn handle_connection(stream: TcpStream, store: Store) {
     }
 }
 
-async fn handle_command(items: Vec<Value>, store: Store) -> Value {
-    let Some(Value::BulkString(cmd)) = items.first() else {
+async fn handle_command(arguments: Vec<Value>, store: Store) -> Value {
+    let Some(Value::BulkString(cmd)) = arguments.first() else {
         return Value::SimpleString("ERR".to_string());
     };
 
     if cmd.eq_ignore_ascii_case("ECHO") {
-        if let Some(Value::BulkString(arg)) = items.get(1) {
+        if let Some(Value::BulkString(arg)) = arguments.get(1) {
             return Value::BulkString(arg.clone());
         }
         return Value::SimpleString("ERR wrong number of arguments".to_string());
     }
 
     if cmd.eq_ignore_ascii_case("PING") {
-        if let Some(Value::BulkString(arg)) = items.get(1) {
+        if let Some(Value::BulkString(arg)) = arguments.get(1) {
             return  Value::BulkString(arg.clone());
         }
         return Value::SimpleString("PONG".to_string());
     }
 
     if cmd.eq_ignore_ascii_case("SET") {
-        if let Some(Value::BulkString(key)) = items.get(1) && let Some(Value::BulkString(value)) = items.get(2) {
+        if let Some(Value::BulkString(key)) = arguments.get(1) && let Some(Value::BulkString(value)) = arguments.get(2) {
             let mut map = store.lock().await;
 
             let mut expires_at = None;
 
-            if let Some(Value::BulkString(option)) = items.get(3) {
+            if let Some(Value::BulkString(option)) = arguments.get(3) {
                 if option.eq_ignore_ascii_case("PX") {
-                    let Some(Value::BulkString(millis)) = items.get(4) else {
+                    let Some(Value::BulkString(millis)) = arguments.get(4) else {
                         return Value::SimpleString("ERR syntax error".to_string());
                     };
                     let Ok(millis) = millis.parse::<u64>() else {
@@ -119,7 +119,7 @@ async fn handle_command(items: Vec<Value>, store: Store) -> Value {
     }
 
     if cmd.eq_ignore_ascii_case("GET") {
-        if let Some(Value::BulkString(key)) = items.get(1) {
+        if let Some(Value::BulkString(key)) = arguments.get(1) {
             let mut map = store.lock().await;
 
             let expired = match map.get(key) {
@@ -146,7 +146,7 @@ async fn handle_command(items: Vec<Value>, store: Store) -> Value {
     if cmd.eq_ignore_ascii_case("RPUSH") {
         let mut elements: Vec<String> = Vec::new();
 
-        for item in items.iter().skip(2) {
+        for item in arguments.iter().skip(2) {
             match item {
                 Value::BulkString(s) => elements.push(s.clone()),
                 _ => return Value::SimpleString("ERR wrong number of arguments".to_string()),
@@ -157,7 +157,7 @@ async fn handle_command(items: Vec<Value>, store: Store) -> Value {
             return Value::SimpleString("ERR wrong number of arguments".to_string());
         }
 
-        if let Some(Value::BulkString(key)) = items.get(1) {
+        if let Some(Value::BulkString(key)) = arguments.get(1) {
             let mut map = store.lock().await;
 
             return match map.get_mut(key) {
@@ -184,7 +184,7 @@ async fn handle_command(items: Vec<Value>, store: Store) -> Value {
     if cmd.eq_ignore_ascii_case("LPUSH") {
         let mut elements: Vec<String> = Vec::new();
 
-        for item in items.iter().skip(2) {
+        for item in arguments.iter().skip(2) {
             match item {
                 Value::BulkString(s) => elements.push(s.clone()),
                 _ => return Value::SimpleString("ERR wrong number of arguments".to_string()),
@@ -195,7 +195,7 @@ async fn handle_command(items: Vec<Value>, store: Store) -> Value {
             return Value::SimpleString("ERR wrong number of arguments".to_string());
         }
 
-        if let Some(Value::BulkString(key)) = items.get(1) {
+        if let Some(Value::BulkString(key)) = arguments.get(1) {
             let mut map = store.lock().await;
 
             return match map.get_mut(key) {
@@ -221,9 +221,9 @@ async fn handle_command(items: Vec<Value>, store: Store) -> Value {
     }
 
     if cmd.eq_ignore_ascii_case("LRANGE") {
-        if let Some(Value::BulkString(key)) = items.get(1)
-        && let Some(Value::BulkString(start)) = items.get(2)
-        && let Some(Value::BulkString(end)) = items.get(3) {
+        if let Some(Value::BulkString(key)) = arguments.get(1)
+        && let Some(Value::BulkString(start)) = arguments.get(2)
+        && let Some(Value::BulkString(end)) = arguments.get(3) {
             let Ok(start) = start.parse::<isize>() else {
                 return Value::SimpleString("Err value is not an integer or out of range".to_string())
             };
@@ -264,6 +264,23 @@ async fn handle_command(items: Vec<Value>, store: Store) -> Value {
                     }
                 },
                 None => Value::Array(Vec::new()),
+            };
+        }
+        return Value::SimpleString("ERR wrong number of arguments".to_string());
+    }
+
+    if cmd.eq_ignore_ascii_case("LLEN") {
+        if let Some(Value::BulkString(key)) = arguments.get(1) {
+            let map = store.lock().await;
+
+            return match map.get(key) {
+                Some(entry) => {
+                    match &entry.value {
+                        EntryValue::List(list) => Value::Integer(list.len() as i64),
+                        _ => Value::SimpleString("WRONGTYPE".to_string()),
+                    }
+                },
+                None => Value::Integer(0)
             };
         }
         return Value::SimpleString("ERR wrong number of arguments".to_string());
