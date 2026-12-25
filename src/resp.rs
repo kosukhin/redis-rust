@@ -15,7 +15,13 @@ impl Value {
     pub fn serialize(self) -> String {
         match self {
             Value::SimpleString(s) => format!("+{}\r\n", s),
-            Value::Array(_) => todo!(),
+            Value::Array(values) => {
+                let mut result = format!("*{}\r\n", values.len());
+                for el in values {
+                    result += &el.serialize();
+                }
+                result
+            },
             Value::BulkString(s) => format!("${}\r\n{}\r\n", s.len(), s),
             Value::NullBulkString => "$-1\r\n".to_string(),
             Value::Integer(v) => format!(":{}\r\n", v),

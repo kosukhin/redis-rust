@@ -181,5 +181,42 @@ async fn handle_command(items: Vec<Value>, store: Store) -> Value {
         return Value::SimpleString("ERR wrong number of arguments".to_string());
     }
 
+    if cmd.eq_ignore_ascii_case("LRANGE") {
+        if let Some(Value::BulkString(key)) = items.get(1)
+        && let Some(Value::BulkString(start)) = items.get(2)
+        && let Some(Value::BulkString(end)) = items.get(3) {
+            let Ok(start) = start.parse::<usize>() else {
+                return Value::SimpleString("Err value is not an integer or out of range".to_string())
+            };
+            let Ok(end) = end.parse::<usize>() else {
+                return Value::SimpleString("Err value is not an integer or out of range".to_string())
+            };
+            let map = store.lock().await;
+            let record = map.get(key);
+
+            return match record {
+                Some(list) => {
+                    match &list.value {
+                        EntryValue::List(list) => {
+                            if start >= list.len() || start > end {
+                                return Value::Array(Vec::new());
+                            } else {
+                                let end = end.min(list.len() - 1);
+                                let mut result: Vec<Value> = Vec::new();
+                                for el in &list[start..=end] {
+                                    result.push(Value::BulkString(el.clone()));
+                                }
+                                return Value::Array(result);
+                            }
+                        },
+                        _ => Value::SimpleString("WRONGTYPE".to_string())
+                    }
+                },
+                None => Value::Array(Vec::new()),
+            };
+        }
+        return Value::SimpleString("ERR wrong number of arguments".to_string());
+    }
+
     Value::SimpleString("Err unknown command".to_string())
 }
