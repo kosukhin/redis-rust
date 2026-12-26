@@ -364,6 +364,28 @@ async fn handle_command(arguments: Vec<Value>, store: Store) -> Value {
         };
         
     }
+    
+    if cmd.eq_ignore_ascii_case("TYPE") {
+        let Some(Value::BulkString(key)) = arguments.get(1) else {
+            return Value::SimpleString("ERR wrong number of arguments".to_string());
+        };
+        let mut shared = store.lock().await;
+        let expired = match shared.map.get(key) {
+            Some(entry) => entry.is_expired(),
+            None => false,
+        };
+        if expired {
+            shared.map.remove(key);
+            return Value::SimpleString("none".to_string());
+        }
+        return match shared.map.get(key) {
+            Some(entry) => match &entry.value {
+                EntryValue::List(_) => Value::SimpleString("list".to_string()),
+                EntryValue::String(_) => Value::SimpleString("string".to_string()),
+            },
+            None => Value::SimpleString("none".to_string()),
+        }
+    }
 
     Value::SimpleString("Err unknown command".to_string())
 }
