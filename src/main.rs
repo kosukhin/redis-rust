@@ -6,8 +6,8 @@ use resp::{RespHandler, Value};
 
 use tokio::net::{TcpListener, TcpStream};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
-use tokio::sync::Mutex;
-use std::collections::HashMap;
+use tokio::sync::{Mutex, oneshot};
+use std::collections::{HashMap, VecDeque};
 use std::collections::btree_map::Keys;
 use std::sync::Arc;
 use std::time::{Instant, Duration};
@@ -28,7 +28,34 @@ impl Entry {
     }
 }
 
-type Store = Arc<Mutex<HashMap<String, Entry>>>;
+struct Shared {
+    map: HashMap<String, Entry>,
+    waiters: HashMap<String, VecDeque<oneshot::Sender<String>>>,
+}
+
+type Store = Arc<Mutex<Shared>>;
+
+fn delivery_to_waiters(
+    waiters: &mut HashMap<String, VecDeque<oneshot::Sender<String>>>,
+    key: &str,
+    list: &mut Vec<String>
+) {
+    while !list.is_empty() {
+        let Some(queue) = waiters.get_mut(key) else {
+            break;
+        };
+        let Some(tx) = queue.pop_front() else {
+            break;
+        };
+        if tx.send(list[0].clone()).is_ok() {
+            list.remove(0);
+        }
+    }
+    
+    if waiters.get(key).is_some_and(|queue| queue.is_empty()) {
+        waiters.remove(key);
+    }
+}
 
 #[tokio::main]
 async fn main() {
@@ -38,7 +65,10 @@ async fn main() {
 
     let listener = TcpListener::bind(format!("127.0.0.1:{}", port)).await.unwrap();
 
-    let store: Store = Arc::new(Mutex::new(HashMap::new()));
+    let store: Store = Arc::new(Mutex::new(Shared { 
+        map: HashMap::new(),
+        waiters: HashMap::new()
+    }));
     loop {
         let stream = listener.accept().await;
 
@@ -93,7 +123,7 @@ async fn handle_command(arguments: Vec<Value>, store: Store) -> Value {
 
     if cmd.eq_ignore_ascii_case("SET") {
         if let Some(Value::BulkString(key)) = arguments.get(1) && let Some(Value::BulkString(value)) = arguments.get(2) {
-            let mut map = store.lock().await;
+            let mut shared = store.lock().await;
 
             let mut expires_at = None;
 
@@ -113,7 +143,7 @@ async fn handle_command(arguments: Vec<Value>, store: Store) -> Value {
                 }
             }
 
-            map.insert(key.clone(), Entry { value: EntryValue::String(value.clone()), expires_at: expires_at });
+            shared.map.insert(key.clone(), Entry { value: EntryValue::String(value.clone()), expires_at: expires_at });
             return  Value::SimpleString("OK".to_string());
         }
         return Value::SimpleString("ERR wrong number of arguments".to_string());
@@ -121,19 +151,19 @@ async fn handle_command(arguments: Vec<Value>, store: Store) -> Value {
 
     if cmd.eq_ignore_ascii_case("GET") {
         if let Some(Value::BulkString(key)) = arguments.get(1) {
-            let mut map = store.lock().await;
+            let mut shared = store.lock().await;
 
-            let expired = match map.get(key) {
+            let expired = match shared.map.get(key) {
                 Some(entry) => entry.is_expired(),
                 None => false,
             };
 
             if expired {
-                map.remove(key);
+                shared.map.remove(key);
                 return Value::NullBulkString;
             }
 
-            return match map.get(key) {
+            return match shared.map.get(key) {
                 Some(v) => match &v.value {
                     EntryValue::String(s) => Value::BulkString(s.clone()),
                     EntryValue::List(_) => Value::NullBulkString,
@@ -145,80 +175,11 @@ async fn handle_command(arguments: Vec<Value>, store: Store) -> Value {
     }
 
     if cmd.eq_ignore_ascii_case("RPUSH") {
-        let mut elements: Vec<String> = Vec::new();
-
-        for item in arguments.iter().skip(2) {
-            match item {
-                Value::BulkString(s) => elements.push(s.clone()),
-                _ => return Value::SimpleString("ERR wrong number of arguments".to_string()),
-            }
-        }
-
-        if elements.is_empty() {
-            return Value::SimpleString("ERR wrong number of arguments".to_string());
-        }
-
-        if let Some(Value::BulkString(key)) = arguments.get(1) {
-            let mut map = store.lock().await;
-
-            return match map.get_mut(key) {
-                Some(entry) => match &mut entry.value {
-                    EntryValue::List(list) => {
-                        for el in &elements {
-                            list.push(el.clone());
-                        }
-                        Value::Integer(list.len() as i64)
-                    },
-                    EntryValue::String(_) => Value::SimpleString("WRONG TYPE".to_string()),
-                },
-                None => {
-                    let len = elements.len() as i64;
-                    let list = EntryValue::List(elements);
-                    map.insert(key.clone(), Entry { value: list, expires_at: None });
-                    Value::Integer(len)
-                }
-            };
-        }
-        return Value::SimpleString("ERR wrong number of arguments".to_string());
+        return push_command(&arguments, store, false).await;
     }
 
     if cmd.eq_ignore_ascii_case("LPUSH") {
-        let mut elements: Vec<String> = Vec::new();
-
-        for item in arguments.iter().skip(2) {
-            match item {
-                Value::BulkString(s) => elements.push(s.clone()),
-                _ => return Value::SimpleString("ERR wrong number of arguments".to_string()),
-            }
-        }
-
-        if elements.is_empty() {
-            return Value::SimpleString("ERR wrong number of arguments".to_string());
-        }
-
-        if let Some(Value::BulkString(key)) = arguments.get(1) {
-            let mut map = store.lock().await;
-
-            return match map.get_mut(key) {
-                Some(entry) => match &mut entry.value {
-                    EntryValue::List(list) => {
-                        for el in &elements {
-                            list.insert(0, el.clone());
-                        }
-                        Value::Integer(list.len() as i64)
-                    },
-                    EntryValue::String(_) => Value::SimpleString("WRONG TYPE".to_string()),
-                },
-                None => {
-                    let len = elements.len() as i64;
-                    elements.reverse();
-                    let list = EntryValue::List(elements);
-                    map.insert(key.clone(), Entry { value: list, expires_at: None });
-                    Value::Integer(len)
-                }
-            };
-        }
-        return Value::SimpleString("ERR wrong number of arguments".to_string());
+        return push_command(&arguments, store, true).await;
     }
 
     if cmd.eq_ignore_ascii_case("LRANGE") {
@@ -231,8 +192,8 @@ async fn handle_command(arguments: Vec<Value>, store: Store) -> Value {
             let Ok(end) = end.parse::<isize>() else {
                 return Value::SimpleString("Err value is not an integer or out of range".to_string())
             };
-            let map = store.lock().await;
-            let record = map.get(key);
+            let shared = store.lock().await;
+            let record = shared.map.get(key);
 
             return match record {
                 Some(list) => {
@@ -272,9 +233,9 @@ async fn handle_command(arguments: Vec<Value>, store: Store) -> Value {
 
     if cmd.eq_ignore_ascii_case("LLEN") {
         if let Some(Value::BulkString(key)) = arguments.get(1) {
-            let map = store.lock().await;
+            let shared = store.lock().await;
 
-            return match map.get(key) {
+            return match shared.map.get(key) {
                 Some(entry) => {
                     match &entry.value {
                         EntryValue::List(list) => Value::Integer(list.len() as i64),
@@ -289,7 +250,7 @@ async fn handle_command(arguments: Vec<Value>, store: Store) -> Value {
 
     if cmd.eq_ignore_ascii_case("LPOP") {
         if let Some(Value::BulkString(key)) = arguments.get(1) {
-            let mut map = store.lock().await;
+            let mut shared = store.lock().await;
 
             let count: Option<usize> = match arguments.get(2) {
                 Some(Value::BulkString(s)) => {
@@ -305,7 +266,7 @@ async fn handle_command(arguments: Vec<Value>, store: Store) -> Value {
                 None => None,
             };
 
-            return match map.get_mut(key) {
+            return match shared.map.get_mut(key) {
                 Some(entry) => {
                     match &mut entry.value {
                         EntryValue::List(list) => {
@@ -340,8 +301,126 @@ async fn handle_command(arguments: Vec<Value>, store: Store) -> Value {
         }
         return Value::SimpleString("ERR wrong number of arguments".to_string());
     }
+    
+    if cmd.eq_ignore_ascii_case("BLPOP") {
+        let Some(Value::BulkString(key)) = arguments.get(1) else {
+            return Value::SimpleString("ERR wrong number of arguments".to_string());
+        };
+        let Some(Value::BulkString(timeout_raw)) = arguments.get(2) else {
+            return Value::SimpleString("ERR wrong number of arguments".to_string());
+        };
+        let Ok(timeout_secs) = timeout_raw.parse::<f64>() else {
+            return Value::SimpleString("ERR timeout is not a float or out of range".to_string());
+        };
+        if timeout_secs < 0.0 {
+            return Value::SimpleString("ERR timeout negative".to_string());
+        }
+        let mut shared = store.lock().await;
+        if let Some(entry) = shared.map.get_mut(key) {
+            match &mut entry.value {
+                EntryValue::List(list) => {
+                    if !list.is_empty() {
+                        let el = list.remove(0);
+                        return Value::Array(vec![
+                            Value::BulkString(key.clone()),
+                            Value::BulkString(el)
+                        ]);
+                    }
+                },
+                EntryValue::String(_) => {
+                    return Value::SimpleString("WRONGTYPE".to_string());
+                }
+            }
+        }
+        
+        let (tx, rx) = oneshot::channel::<String>();
+        
+        shared
+            .waiters
+            .entry(key.clone())
+            .or_default()
+            .push_back(tx);
+        
+        drop(shared);
+        
+        let popped = if timeout_secs == 0.0 {
+            rx.await.ok()
+        } else {
+            match tokio::time::timeout(
+                Duration::from_secs_f64(timeout_secs),
+                rx
+            ).await {
+                Ok(Ok(item)) => Some(item),
+                _ => None
+            }
+        };
+        
+        return match popped {
+            Some(el) => Value::Array(vec![
+                Value::BulkString(key.clone()),
+                Value::BulkString(el),
+            ]),
+            None => Value::NullArray
+        };
+        
+    }
 
     Value::SimpleString("Err unknown command".to_string())
+}
+
+async fn push_command(
+    arguments: &[Value],
+    store: Store,
+    push_left: bool
+) -> Value {
+    let mut elements: Vec<String> = Vec::new();
+
+    for item in arguments.iter().skip(2) {
+        match item {
+            Value::BulkString(s) => elements.push(s.clone()),
+            _ => return Value::SimpleString("ERR wrong number of arguments".to_string()),
+        }
+    }
+
+    if elements.is_empty() {
+        return Value::SimpleString("ERR wrong number of arguments".to_string());
+    }
+
+    if let Some(Value::BulkString(key)) = arguments.get(1) {
+        let mut shared = store.lock().await;
+        
+        let Shared { map, waiters} = &mut *shared;
+        
+        if let Some(entry) = map.get(key) && !matches!(entry.value, EntryValue::List(_)) {
+            return Value::SimpleString("WRONGTYPE".to_string());
+        }
+        
+        let entry = map.entry(key.clone()).or_insert_with(|| Entry {
+            value: EntryValue::List(Vec::new()),
+            expires_at: None 
+        });
+        
+        let EntryValue::List(list) = &mut entry.value else {
+            return Value::SimpleString("WRONGTYPE".to_string());
+        };
+        
+        if push_left {
+            for el in &elements {
+                list.insert(0, el.clone());
+            }
+        } else {
+            for el in &elements {
+                list.push(el.clone());
+            }
+        }
+        
+        let len = list.len() as i64;
+        
+        delivery_to_waiters(waiters, key, list);
+        
+        return Value::Integer(len);
+    }
+    return Value::SimpleString("ERR wrong number of arguments".to_string());
 }
 
 #[cfg(test)]

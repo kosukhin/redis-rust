@@ -6,7 +6,12 @@ fn bulk(s: &str) -> Value {
 
 #[tokio::test]
 async fn rpush_single_element() {
-    let store: Store = Arc::new(Mutex::new(HashMap::new()));
+    let store: Store = Arc::new(Mutex::new(
+        Shared { 
+            map: HashMap::new(),
+            waiters: HashMap::new()
+        }
+    ));
 
     let cmd = vec![
         bulk("RPUSH"),
@@ -20,7 +25,12 @@ async fn rpush_single_element() {
 
 #[tokio::test]
 async fn rpush_negative_bounds() {
-    let store: Store = Arc::new(Mutex::new(HashMap::new()));
+    let store: Store = Arc::new(Mutex::new(
+        Shared { 
+            map: HashMap::new(),
+            waiters: HashMap::new()
+        }
+    ));
 
     let mut cmd = vec![
         bulk("RPUSH"),
@@ -48,7 +58,12 @@ async fn rpush_negative_bounds() {
 
 #[tokio::test]
 async fn lpush_command() {
-    let store: Store = Arc::new(Mutex::new(HashMap::new()));
+    let store: Store = Arc::new(Mutex::new(
+        Shared { 
+            map: HashMap::new(),
+            waiters: HashMap::new()
+        }
+    ));
 
     let mut cmd = vec![
         bulk("LPUSH"),
@@ -82,7 +97,12 @@ async fn lpush_command() {
 
 #[tokio::test]
 async fn llen_basic_behavior() {
-    let store: Store = Arc::new(Mutex::new(HashMap::new()));
+    let store: Store = Arc::new(Mutex::new(
+        Shared { 
+            map: HashMap::new(),
+            waiters: HashMap::new()
+        }
+    ));
 
     let mut cmd = vec![
         bulk("LLEN"),
@@ -114,7 +134,12 @@ async fn llen_basic_behavior() {
 
 #[tokio::test]
 async fn lpop_remove_one_element() {
-    let store: Store = Arc::new(Mutex::new(HashMap::new()));
+    let store: Store = Arc::new(Mutex::new(
+        Shared { 
+            map: HashMap::new(),
+            waiters: HashMap::new()
+        }
+    ));
     let mut cmd = vec![
         bulk("RPUSH"),
         bulk("list_key"),
@@ -152,7 +177,12 @@ async fn lpop_remove_one_element() {
 
 #[tokio::test]
 async fn lpop_missing_keys() {
-    let store: Store = Arc::new(Mutex::new(HashMap::new()));
+    let store: Store = Arc::new(Mutex::new(
+        Shared { 
+            map: HashMap::new(),
+            waiters: HashMap::new()
+        }
+    ));
     let cmd = vec![
         bulk("LPOP"),
         bulk("missing_key"),
@@ -161,7 +191,12 @@ async fn lpop_missing_keys() {
     let response = handle_command(cmd, store.clone()).await;
     assert_eq!(response.serialize(), "*-1\r\n");
 
-    let store: Store = Arc::new(Mutex::new(HashMap::new()));
+    let store: Store = Arc::new(Mutex::new(
+        Shared { 
+            map: HashMap::new(),
+            waiters: HashMap::new()
+        }
+    ));
     let cmd = vec![
         bulk("LPOP"),
         bulk("missing_key"),
