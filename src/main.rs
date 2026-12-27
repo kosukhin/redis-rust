@@ -411,7 +411,7 @@ async fn handle_command(arguments: Vec<Value>, store: Store) -> Value {
             return Value::SimpleString("WRONGTYPE".to_string()); 
         };
         
-        let Some((ms, seq)) = parse_entry_id(id) else {
+        let Some((ms, seq)) = resolve_id(id, stream) else {
             return Value::SimpleError(
                 "ERR ivalid stream id specified as stream command argument".to_string()
             );
@@ -432,9 +432,11 @@ async fn handle_command(arguments: Vec<Value>, store: Store) -> Value {
             }
         }
         
-        stream.push(StreamEntry { id: id.clone(), fields });
+        let resolved_id = format!("{}-{}", ms, seq);
         
-        return Value::BulkString(id.clone());
+        stream.push(StreamEntry { id: resolved_id.clone(), fields });
+        
+        return Value::BulkString(resolved_id);
     }
     
     if cmd.eq_ignore_ascii_case("TYPE") {
@@ -466,6 +468,20 @@ async fn handle_command(arguments: Vec<Value>, store: Store) -> Value {
 fn parse_entry_id(id: &str) -> Option<(u64, u64)> {
     let (ms, seq) = id.split_once('-')?;
     Some((ms.parse().ok()?, seq.parse().ok()?))
+}
+
+fn resolve_id(id: &str, stream: &[StreamEntry]) -> Option<(u64, u64)> {
+    if let Some(ms_part) = id.strip_suffix("-*") {
+        let ms: u64 = ms_part.parse().ok()?;
+        let seq = match stream.last().and_then(|e| parse_entry_id(&e.id)) {
+            Some((last_ms, last_seq)) if last_ms == ms => last_seq + 1,
+            _ if ms == 0 => 1,
+            _ => 0,
+        };
+        Some((ms, seq))
+    } else {
+        parse_entry_id(id)
+    }
 }
 
 async fn push_command(
