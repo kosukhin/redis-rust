@@ -204,3 +204,27 @@ async fn lpop_missing_keys() {
     let response = handle_command(cmd, store.clone()).await;
     assert_eq!(response.serialize(), "$-1\r\n");
 }
+
+#[tokio::test]
+async fn xadd_creates_stream() {
+    let store: Store = Arc::new(Mutex::new(
+        Shared { 
+            map: HashMap::new(),
+            waiters: HashMap::new()
+        }
+    ));
+    
+    let cmd = vec![
+        bulk("XADD"),
+        bulk("stream_key"),
+        bulk("0-1"),
+        bulk("foo"),
+        bulk("bar"),
+    ];
+    let response = handle_command(cmd, store.clone()).await;
+    assert_eq!(response.serialize(), "$3\r\n0-1\r\n");
+    
+    let cmd = vec![bulk("TYPE"), bulk("stream_key")];
+    let response = handle_command(cmd, store.clone()).await;
+    assert_eq!(response.serialize(), "+stream\r\n");
+}

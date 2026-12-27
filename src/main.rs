@@ -15,6 +15,12 @@ use std::time::{Instant, Duration};
 enum EntryValue {
     String(String),
     List(Vec<String>),
+    Stream(Vec<StreamEntry>),
+}
+
+struct StreamEntry {
+    id: String,
+    fields: Vec<(String, String)>,
 }
 
 struct Entry {
@@ -166,7 +172,7 @@ async fn handle_command(arguments: Vec<Value>, store: Store) -> Value {
             return match shared.map.get(key) {
                 Some(v) => match &v.value {
                     EntryValue::String(s) => Value::BulkString(s.clone()),
-                    EntryValue::List(_) => Value::NullBulkString,
+                    EntryValue::List(_) | EntryValue::Stream(_) => Value::NullBulkString,
                 },
                 None => Value::NullBulkString
             };
@@ -327,7 +333,7 @@ async fn handle_command(arguments: Vec<Value>, store: Store) -> Value {
                         ]);
                     }
                 },
-                EntryValue::String(_) => {
+                EntryValue::String(_) | EntryValue::Stream(_) => {
                     return Value::SimpleString("WRONGTYPE".to_string());
                 }
             }
@@ -365,6 +371,51 @@ async fn handle_command(arguments: Vec<Value>, store: Store) -> Value {
         
     }
     
+    if cmd.eq_ignore_ascii_case("XADD") {
+        let Some(Value::BulkString(key)) = arguments.get(1) else {
+            return Value::SimpleString("ERR wrong number of arguments".to_string());
+        };
+        let Some(Value::BulkString(id)) = arguments.get(2) else {
+            return Value::SimpleString("ERR wrong number of arguments".to_string());
+        };
+        
+        if arguments.len() < 5 || (arguments.len() - 3) % 2 != 0 {
+            return Value::SimpleString("ERR wrong number of arguments".to_string());
+        }
+        
+        let mut fields: Vec<(String, String)> = Vec::new();
+        let mut i = 3;
+        while i + 1 < arguments.len() {
+            let (Value::BulkString(field), Value::BulkString(value)) = (&arguments[i], &arguments[i+1])
+            else {
+                return Value::SimpleString("ERR wrong number of arguments".to_string());
+            };
+            fields.push((field.clone(), value.clone()));
+            i += 2;
+        }
+        
+        let mut shared = store.lock().await;
+        
+        if let Some(entry) = shared.map.get(key)
+            && !matches!(&entry.value, EntryValue::Stream(_)) 
+            {
+                return Value::SimpleString("WRONGTYPE".to_string());
+            }
+            
+        let entry = shared.map.entry(key.clone()).or_insert_with(|| Entry {
+            value: EntryValue::Stream(Vec::new()),
+            expires_at: None
+        });
+        
+        let EntryValue::Stream(stream) = &mut entry.value else {
+            return Value::SimpleString("WRONGTYPE".to_string()); 
+        };
+        
+        stream.push(StreamEntry { id: id.clone(), fields });
+        
+        return Value::BulkString(id.clone());
+    }
+    
     if cmd.eq_ignore_ascii_case("TYPE") {
         let Some(Value::BulkString(key)) = arguments.get(1) else {
             return Value::SimpleString("ERR wrong number of arguments".to_string());
@@ -382,6 +433,7 @@ async fn handle_command(arguments: Vec<Value>, store: Store) -> Value {
             Some(entry) => match &entry.value {
                 EntryValue::List(_) => Value::SimpleString("list".to_string()),
                 EntryValue::String(_) => Value::SimpleString("string".to_string()),
+                EntryValue::Stream(_) => Value::SimpleString("stream".to_string()),
             },
             None => Value::SimpleString("none".to_string()),
         }
