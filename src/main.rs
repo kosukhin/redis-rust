@@ -427,7 +427,7 @@ async fn handle_command(arguments: Vec<Value>, store: Store) -> Value {
             let (last_ms, last_seq) = parse_entry_id(&last.id).unwrap();
             if (ms, seq) <= (last_ms, last_seq) {
                 return Value::SimpleError(
-                    "ERR the id specified in XADD is equal or smaller than the target stream top item".to_string()
+                    "ERR The ID specified in XADD is equal or smaller than the target stream top item".to_string()
                 );
             }
         }
