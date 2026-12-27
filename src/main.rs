@@ -411,6 +411,27 @@ async fn handle_command(arguments: Vec<Value>, store: Store) -> Value {
             return Value::SimpleString("WRONGTYPE".to_string()); 
         };
         
+        let Some((ms, seq)) = parse_entry_id(id) else {
+            return Value::SimpleError(
+                "ERR ivalid stream id specified as stream command argument".to_string()
+            );
+        };
+        
+        if ms == 0 && seq == 0 {
+            return Value::SimpleError(
+                "ERR The ID specified in XADD must be greater than 0-0".to_string()
+            );
+        }
+        
+        if let Some(last) = stream.last() {
+            let (last_ms, last_seq) = parse_entry_id(&last.id).unwrap();
+            if (ms, seq) <= (last_ms, last_seq) {
+                return Value::SimpleError(
+                    "ERR the id specified in XADD is equal or smaller than the target stream top item".to_string()
+                );
+            }
+        }
+        
         stream.push(StreamEntry { id: id.clone(), fields });
         
         return Value::BulkString(id.clone());
@@ -440,6 +461,11 @@ async fn handle_command(arguments: Vec<Value>, store: Store) -> Value {
     }
 
     Value::SimpleString("Err unknown command".to_string())
+}
+
+fn parse_entry_id(id: &str) -> Option<(u64, u64)> {
+    let (ms, seq) = id.split_once('-')?;
+    Some((ms.parse().ok()?, seq.parse().ok()?))
 }
 
 async fn push_command(

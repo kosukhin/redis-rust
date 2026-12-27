@@ -5,6 +5,7 @@ use bytes::BytesMut;
 
 pub enum Value {
     SimpleString(String),
+    SimpleError(String),
     BulkString(String),
     Array(Vec<Value>),
     Integer(i64),
@@ -16,6 +17,7 @@ impl Value {
     pub fn serialize(self) -> String {
         match self {
             Value::SimpleString(s) => format!("+{}\r\n", s),
+            Value::SimpleError(s) => format!("-{}\r\n", s),
             Value::Array(values) => {
                 let mut result = format!("*{}\r\n", values.len());
                 for el in values {
