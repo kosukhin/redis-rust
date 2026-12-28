@@ -10,7 +10,7 @@ use tokio::sync::{Mutex, oneshot};
 use std::collections::{HashMap, VecDeque};
 use std::collections::btree_map::Keys;
 use std::sync::Arc;
-use std::time::{Instant, Duration};
+use std::time::{SystemTime, UNIX_EPOCH, Instant, Duration};
 
 enum EntryValue {
     String(String),
@@ -471,6 +471,20 @@ fn parse_entry_id(id: &str) -> Option<(u64, u64)> {
 }
 
 fn resolve_id(id: &str, stream: &[StreamEntry]) -> Option<(u64, u64)> {
+    if id == "*" {
+        let ms: u64 = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_millis() as u64;
+        
+        // Проверяем что в потоке есть уже ключ с этим ms если есть инкрементируем его seq
+        let seq = match stream.last().and_then(|e| parse_entry_id(&e.id)) {
+            Some((last_ms, last_seq)) if last_ms == ms => last_seq + 1,
+            _ => 0,
+        };
+        
+        return Some((ms, seq));
+    }
     if let Some(ms_part) = id.strip_suffix("-*") {
         let ms: u64 = ms_part.parse().ok()?;
         let seq = match stream.last().and_then(|e| parse_entry_id(&e.id)) {
