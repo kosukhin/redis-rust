@@ -18,6 +18,7 @@ enum EntryValue {
     Stream(Vec<StreamEntry>),
 }
 
+// === Стрим у меня это вектор с полями + id ===
 struct StreamEntry {
     id: String,
     fields: Vec<(String, String)>,
@@ -57,7 +58,7 @@ fn delivery_to_waiters(
             list.remove(0);
         }
     }
-    
+
     if waiters.get(key).is_some_and(|queue| queue.is_empty()) {
         waiters.remove(key);
     }
@@ -71,7 +72,7 @@ async fn main() {
 
     let listener = TcpListener::bind(format!("127.0.0.1:{}", port)).await.unwrap();
 
-    let store: Store = Arc::new(Mutex::new(Shared { 
+    let store: Store = Arc::new(Mutex::new(Shared {
         map: HashMap::new(),
         waiters: HashMap::new()
     }));
@@ -307,7 +308,7 @@ async fn handle_command(arguments: Vec<Value>, store: Store) -> Value {
         }
         return Value::SimpleString("ERR wrong number of arguments".to_string());
     }
-    
+
     if cmd.eq_ignore_ascii_case("BLPOP") {
         let Some(Value::BulkString(key)) = arguments.get(1) else {
             return Value::SimpleString("ERR wrong number of arguments".to_string());
@@ -338,17 +339,17 @@ async fn handle_command(arguments: Vec<Value>, store: Store) -> Value {
                 }
             }
         }
-        
+
         let (tx, rx) = oneshot::channel::<String>();
-        
+
         shared
             .waiters
             .entry(key.clone())
             .or_default()
             .push_back(tx);
-        
+
         drop(shared);
-        
+
         let popped = if timeout_secs == 0.0 {
             rx.await.ok()
         } else {
@@ -360,7 +361,7 @@ async fn handle_command(arguments: Vec<Value>, store: Store) -> Value {
                 _ => None
             }
         };
-        
+
         return match popped {
             Some(el) => Value::Array(vec![
                 Value::BulkString(key.clone()),
@@ -368,9 +369,9 @@ async fn handle_command(arguments: Vec<Value>, store: Store) -> Value {
             ]),
             None => Value::NullArray
         };
-        
+
     }
-    
+
     if cmd.eq_ignore_ascii_case("XADD") {
         let Some(Value::BulkString(key)) = arguments.get(1) else {
             return Value::SimpleString("ERR wrong number of arguments".to_string());
@@ -378,11 +379,11 @@ async fn handle_command(arguments: Vec<Value>, store: Store) -> Value {
         let Some(Value::BulkString(id)) = arguments.get(2) else {
             return Value::SimpleString("ERR wrong number of arguments".to_string());
         };
-        
+
         if arguments.len() < 5 || (arguments.len() - 3) % 2 != 0 {
             return Value::SimpleString("ERR wrong number of arguments".to_string());
         }
-        
+
         let mut fields: Vec<(String, String)> = Vec::new();
         let mut i = 3;
         while i + 1 < arguments.len() {
@@ -393,36 +394,36 @@ async fn handle_command(arguments: Vec<Value>, store: Store) -> Value {
             fields.push((field.clone(), value.clone()));
             i += 2;
         }
-        
+
         let mut shared = store.lock().await;
-        
+
         if let Some(entry) = shared.map.get(key)
-            && !matches!(&entry.value, EntryValue::Stream(_)) 
+            && !matches!(&entry.value, EntryValue::Stream(_))
             {
                 return Value::SimpleString("WRONGTYPE".to_string());
             }
-            
+
         let entry = shared.map.entry(key.clone()).or_insert_with(|| Entry {
             value: EntryValue::Stream(Vec::new()),
             expires_at: None
         });
-        
+
         let EntryValue::Stream(stream) = &mut entry.value else {
-            return Value::SimpleString("WRONGTYPE".to_string()); 
+            return Value::SimpleString("WRONGTYPE".to_string());
         };
-        
+
         let Some((ms, seq)) = resolve_id(id, stream) else {
             return Value::SimpleError(
                 "ERR ivalid stream id specified as stream command argument".to_string()
             );
         };
-        
+
         if ms == 0 && seq == 0 {
             return Value::SimpleError(
                 "ERR The ID specified in XADD must be greater than 0-0".to_string()
             );
         }
-        
+
         if let Some(last) = stream.last() {
             let (last_ms, last_seq) = parse_entry_id(&last.id).unwrap();
             if (ms, seq) <= (last_ms, last_seq) {
@@ -431,14 +432,77 @@ async fn handle_command(arguments: Vec<Value>, store: Store) -> Value {
                 );
             }
         }
-        
+
         let resolved_id = format!("{}-{}", ms, seq);
-        
+
         stream.push(StreamEntry { id: resolved_id.clone(), fields });
-        
+
         return Value::BulkString(resolved_id);
     }
-    
+
+    if cmd.eq_ignore_ascii_case("XRANGE") {
+        // === Получаем входные аргументы именованно ===
+        let Some(Value::BulkString(key)) = arguments.get(1) else {
+            return Value::SimpleString("ERR wrong number of arguments".to_string());
+        };
+        let Some(Value::BulkString(start_raw)) = arguments.get(2) else {
+            return Value::SimpleString("ERR wrong number of arguments".to_string());
+        };
+        let Some(Value::BulkString(end_raw)) = arguments.get(3) else {
+            return Value::SimpleString("ERR wrong number of arguments".to_string());
+        };
+
+        // === Парсим диапазон в корректном числовом типе ===
+        let (Some(start), Some(end)) = (
+            parse_range_bound(start_raw, false),
+            parse_range_bound(end_raw, true)
+        ) else {
+            return Value::SimpleString(
+                "ERR Invalid stream ID specified as stream command argument".to_string()
+            );
+        };
+
+        // === Получаем блокировку на стор ===
+        let shared = store.lock().await;
+
+        // === Из стора получаем значение по ключу ===
+        let Some(entry) = shared.map.get(key) else {
+            return Value::Array(Vec::new());
+        };
+
+        // === Убеждаемся что значение по ключу это стрим иначе ошибка ===
+        let EntryValue::Stream(stream) = &entry.value else {
+            return Value::SimpleError(
+                "WRONGTYPE Operation against a key holding the wrong kind of value".to_string()
+            )
+        };
+
+        // === Фильтруем найденный стрим чтобы записи были в нужном диапазоне ===
+        let matched: Vec<&StreamEntry> = stream
+            .iter()
+            .filter(|e| {
+                let (ms, seq) = parse_entry_id(&e.id).unwrap();
+                // Лексикографиеское сравнение
+                (ms, seq) >= start && (ms, seq) <= end
+            })
+            .collect();
+
+        // === Форматируем ответ [id, [field value...]] ===
+        let result: Vec<Value> = matched
+            .into_iter()
+            .map(|e| {
+                let fields: Vec<Value> = e
+                    .fields
+                    .iter()
+                    .flat_map(|(f, v)| [Value::BulkString(f.clone()), Value::BulkString(v.clone())])
+                    .collect();
+                Value::Array(vec![Value::BulkString(e.id.clone()), Value::Array(fields)])
+            })
+            .collect();
+
+        return Value::Array(result);
+    }
+
     if cmd.eq_ignore_ascii_case("TYPE") {
         let Some(Value::BulkString(key)) = arguments.get(1) else {
             return Value::SimpleString("ERR wrong number of arguments".to_string());
@@ -470,19 +534,26 @@ fn parse_entry_id(id: &str) -> Option<(u64, u64)> {
     Some((ms.parse().ok()?, seq.parse().ok()?))
 }
 
+fn parse_range_bound(raw: &str, is_end: bool) -> Option<(u64, u64)> {
+    match raw.split_once('-') {
+        Some((ms, seq)) => Some((ms.parse().ok()?, seq.parse().ok()?)),
+        None => Some((raw.parse().ok()?, if is_end { u64::MAX } else { 0 })),
+    }
+}
+
 fn resolve_id(id: &str, stream: &[StreamEntry]) -> Option<(u64, u64)> {
     if id == "*" {
         let ms: u64 = SystemTime::now()
             .duration_since(UNIX_EPOCH)
             .unwrap()
             .as_millis() as u64;
-        
+
         // Проверяем что в потоке есть уже ключ с этим ms если есть инкрементируем его seq
         let seq = match stream.last().and_then(|e| parse_entry_id(&e.id)) {
             Some((last_ms, last_seq)) if last_ms == ms => last_seq + 1,
             _ => 0,
         };
-        
+
         return Some((ms, seq));
     }
     if let Some(ms_part) = id.strip_suffix("-*") {
@@ -518,22 +589,22 @@ async fn push_command(
 
     if let Some(Value::BulkString(key)) = arguments.get(1) {
         let mut shared = store.lock().await;
-        
+
         let Shared { map, waiters} = &mut *shared;
-        
+
         if let Some(entry) = map.get(key) && !matches!(entry.value, EntryValue::List(_)) {
             return Value::SimpleString("WRONGTYPE".to_string());
         }
-        
+
         let entry = map.entry(key.clone()).or_insert_with(|| Entry {
             value: EntryValue::List(Vec::new()),
-            expires_at: None 
+            expires_at: None
         });
-        
+
         let EntryValue::List(list) = &mut entry.value else {
             return Value::SimpleString("WRONGTYPE".to_string());
         };
-        
+
         if push_left {
             for el in &elements {
                 list.insert(0, el.clone());
@@ -543,11 +614,11 @@ async fn push_command(
                 list.push(el.clone());
             }
         }
-        
+
         let len = list.len() as i64;
-        
+
         delivery_to_waiters(waiters, key, list);
-        
+
         return Value::Integer(len);
     }
     return Value::SimpleString("ERR wrong number of arguments".to_string());
