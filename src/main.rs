@@ -525,6 +525,49 @@ async fn handle_command(arguments: Vec<Value>, store: Store) -> Value {
             None => Value::SimpleString("none".to_string()),
         }
     }
+    
+    if cmd.eq_ignore_ascii_case("XREAD") {
+        let (Some(Value::BulkString(streams_kw)), Some(Value::BulkString(key)), Some(Value::BulkString(id_raw))) = (arguments.get(1), arguments.get(2), arguments.get(3)) else {
+            return Value::SimpleString("ERR wrong number of arguments".to_string());
+        };
+        if !streams_kw.eq_ignore_ascii_case("STREAMS") {
+            return Value::SimpleString("ERR syntax error".to_string());
+        }
+        let Some(start) = parse_entry_id(id_raw) else {
+            return Value::SimpleString("ERR Invalid stream ID specified as stream command argument".to_string());
+        };
+        let shared = store.lock().await;
+        let Some(entry) = shared.map.get(key) else {
+            return Value::NullArray;
+        };
+        let EntryValue::Stream(stream) = &entry.value else {
+            return Value::SimpleError("WRONGTYPE Operation against a key holding the wrong kind of value".to_string());
+        };
+        let matched: Vec<&StreamEntry> = stream
+            .iter()
+            .filter(|e| {
+                let (ms, seq) = parse_entry_id(&e.id).unwrap();
+                (ms, seq) > start
+            })
+            .collect();
+        if matched.is_empty() { return Value::NullArray; }
+        let entries: Vec<Value> = matched.into_iter().map(|e| {
+            let flat: Vec<Value> = e.fields.iter()
+                .flat_map(|(f, v)| [Value::BulkString(f.clone()), Value::BulkString(v.clone())])
+                .collect(); 
+            Value::Array(vec![Value::BulkString(e.id.clone()), Value::Array(flat)])
+        }).collect();
+        return Value::Array(
+            vec![
+                Value::Array(
+                    vec![
+                        Value::BulkString(key.clone()),
+                        Value::Array(entries)
+                    ]
+                )
+            ]
+        )
+    }
 
     Value::SimpleString("Err unknown command".to_string())
 }
