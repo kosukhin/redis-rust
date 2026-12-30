@@ -535,6 +535,9 @@ fn parse_entry_id(id: &str) -> Option<(u64, u64)> {
 }
 
 fn parse_range_bound(raw: &str, is_end: bool) -> Option<(u64, u64)> {
+    if raw == "-" {
+        return Some((0, 0));
+    }
     match raw.split_once('-') {
         Some((ms, seq)) => Some((ms.parse().ok()?, seq.parse().ok()?)),
         None => Some((raw.parse().ok()?, if is_end { u64::MAX } else { 0 })),

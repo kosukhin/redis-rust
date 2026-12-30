@@ -228,3 +228,34 @@ async fn xadd_creates_stream() {
     let response = handle_command(cmd, store.clone()).await;
     assert_eq!(response.serialize(), "+stream\r\n");
 }
+
+#[tokio::test]
+async fn xrange_with_dash_start() {
+    let store: Store = Arc::new(Mutex::new(
+        Shared { 
+            map: HashMap::new(),
+            waiters: HashMap::new()
+        }
+    ));
+    for id in ["0-1", "0-2", "0-3"] {
+        let cmd = vec![
+            bulk("XADD"),
+            bulk("stream_key"),
+            bulk(id),
+            bulk("foo"),
+            bulk("bar")
+        ];
+        handle_command(cmd, store.clone()).await;
+    }
+    let cmd = vec![
+        bulk("XRANGE"),
+        bulk("stream_key"),
+        bulk("-"),
+        bulk("0-2")
+    ];
+    let response = handle_command(cmd, store.clone()).await;
+    assert_eq!(
+        response.serialize(),
+        "*2\r\n*2\r\n$3\r\n0-1\r\n*2\r\n$3\r\nfoo\r\n$3\r\nbar\r\n*2\r\n$3\r\n0-2\r\n*2\r\n$3\r\nfoo\r\n$3\r\nbar\r\n"
+    )
+}
